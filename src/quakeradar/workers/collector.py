@@ -17,19 +17,21 @@ class UsgsCollector:
         self._settings = settings
 
     async def run(self) -> None:
-        await self._collect(self._settings.backfill_feed)
+        feed_name = self._settings.backfill_feed
         while True:
+            if await self._collect(feed_name):
+                feed_name = self._settings.live_feed
             await asyncio.sleep(self._settings.interval_seconds)
-            await self._collect(self._settings.live_feed)
 
-    async def _collect(self, feed_name: str) -> None:
+    async def _collect(self, feed_name: str) -> bool:
         try:
             quakes = await self._feed.fetch(feed_name)
-            if not quakes:
-                return
-            await self._repo.upsert_many(quakes)
-            log.info("Feed %s: %d eventos gravados", feed_name, len(quakes))
+            if quakes:
+                await self._repo.upsert_many(quakes)
+                log.info("Feed %s: %d eventos gravados", feed_name, len(quakes))
+            return True
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("Falha ao coletar o feed %s", feed_name)
+            return False
