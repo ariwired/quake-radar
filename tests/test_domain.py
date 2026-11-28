@@ -65,3 +65,11 @@ def test_broadcaster_drops_oldest_when_queue_is_full():
             broadcaster.publish(make_quake(id=str(n)))
         assert queue.qsize() == QUEUE_SIZE
         assert queue.get_nowait().id == "1"
+
+
+def test_broadcaster_reports_when_full():
+    broadcaster = QuakeBroadcaster(max_subscribers=1)
+    assert not broadcaster.full
+    with broadcaster.subscribe():
+        assert broadcaster.full
+    assert not broadcaster.full
