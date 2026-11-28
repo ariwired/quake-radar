@@ -25,5 +25,9 @@ class AlertWatcher:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.warning("Change stream interrompido, reabrindo em %ds", RETRY_DELAY_SECONDS, exc_info=True)
+                log.warning(
+                    "Change stream interrompido, reabrindo em %ds",
+                    RETRY_DELAY_SECONDS,
+                    exc_info=True,
+                )
             await asyncio.sleep(RETRY_DELAY_SECONDS)

@@ -9,7 +9,9 @@ log = logging.getLogger(__name__)
 
 
 class UsgsCollector:
-    def __init__(self, feed: FeedClient, repo: QuakeRepository, settings: CollectorSettings) -> None:
+    def __init__(
+        self, feed: FeedClient, repo: QuakeRepository, settings: CollectorSettings
+    ) -> None:
         self._feed = feed
         self._repo = repo
         self._settings = settings
