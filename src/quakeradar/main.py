@@ -3,16 +3,19 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from quakeradar.api.routes import router
 from quakeradar.composition import build_container
 
 logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
+INDEX_PAGE = Path(__file__).parent / "static" / "index.html"
 
 
 @asynccontextmanager
@@ -45,3 +48,7 @@ async def invalid_request(request: Request, error: RequestValidationError) -> JS
     details = [{"field": str(e["loc"][-1]), "message": e["msg"]} for e in error.errors()]
     return JSONResponse({"detail": details}, status_code=400)
 
+
+@app.get("/", include_in_schema=False)
+async def index() -> FileResponse:
+    return FileResponse(INDEX_PAGE)

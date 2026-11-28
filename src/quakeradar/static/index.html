@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quake Radar</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --text:#18212b; --muted:#5d6978; --line:#dde2e8; --accent:#0b6bcb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#10151b; --panel:#19212a; --text:#e6ebf0; --muted:#9aa7b5; --line:#2c3743; --accent:#5aa9f2; color-scheme: dark; }
+    .leaflet-tile { filter: brightness(.7) invert(1) contrast(.9) hue-rotate(180deg); }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; height:100vh; display:grid; grid-template-columns:360px 1fr; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, sans-serif; }
+  aside { overflow-y:auto; padding:16px; background:var(--panel); border-right:1px solid var(--line); }
+  #map { height:100%; background:var(--bg); }
+  h1 { margin:0 0 12px; font-size:20px; }
+  h2 { margin:20px 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  form { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  label { display:grid; gap:2px; color:var(--muted); font-size:12px; }
+  label.wide, button { grid-column:1 / -1; }
+  input, select, button { width:100%; padding:7px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); font:inherit; }
+  button { background:var(--accent); border-color:var(--accent); color:#fff; cursor:pointer; }
+  #status { min-height:20px; margin:8px 0 0; color:var(--muted); }
+  .numbers { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px; }
+  .numbers div { padding:8px; border:1px solid var(--line); border-radius:6px; }
+  .numbers strong { display:block; font-size:20px; }
+  .numbers span { color:var(--muted); font-size:12px; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { display:flex; gap:8px; padding:6px 0; border-bottom:1px solid var(--line); }
+  li button { all:unset; display:flex; gap:8px; width:100%; cursor:pointer; }
+  li button:focus-visible { outline:2px solid var(--accent); }
+  .mag { flex:0 0 42px; height:22px; border-radius:4px; text-align:center; color:#111; font-weight:700; }
+  li small { display:block; color:var(--muted); }
+  .bar { display:grid; grid-template-columns:44px 1fr 44px; align-items:center; gap:8px; font-size:12px; }
+  .bar i { display:block; height:9px; border-radius:2px; background:var(--accent); }
+  .bar span:last-child { text-align:right; }
+  #toast { position:fixed; right:16px; bottom:24px; z-index:1000; max-width:320px; padding:12px 16px; border-radius:8px; background:#c62828; color:#fff; box-shadow:0 4px 16px #0006; }
+  #toast[hidden] { display:none; }
+  @media (max-width:720px) {
+    body { display:flex; flex-direction:column; height:auto; }
+    #map { height:60vh; order:-1; }
+    aside { border-right:0; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Quake Radar</h1>
+  <form id="search">
+    <label class="wide">Região
+      <select id="region">
+        <option value="35.68,139.69">Tóquio</option>
+        <option value="-33.45,-70.67">Santiago</option>
+        <option value="37.77,-122.42">São Francisco</option>
+        <option value="-6.2,106.82">Jacarta</option>
+        <option value="-8.05,-34.9">Recife</option>
+        <option value="" disabled hidden>Ponto escolhido no mapa</option>
+      </select>
+    </label>
+    <label>Raio (km)<input id="km" type="number" min="1" max="20000" value="500" required></label>
+    <label>Dias<input id="days" type="number" min="1" max="30" value="7" required></label>
+    <label class="wide">Magnitude mínima<input id="minMag" type="number" step="0.1" placeholder="todas"></label>
+    <button>Buscar</button>
+  </form>
+  <p id="status" role="status"></p>
+
+  <div class="numbers">
+    <div><strong id="count">–</strong><span>eventos</span></div>
+    <div><strong id="strongest">–</strong><span>maior mag.</span></div>
+    <div><strong id="average">–</strong><span>média</span></div>
+  </div>
+
+  <h2>Alerta ao vivo</h2>
+  <label>Avisar a partir da magnitude<input id="liveMag" type="number" step="0.1" value="4.5"></label>
+  <p id="live" role="status"></p>
+  <ul id="liveList"></ul>
+
+  <h2>Mais fortes na área</h2>
+  <ul id="top"></ul>
+
+  <h2>Terremotos por dia (mundo)</h2>
+  <div id="perDay"></div>
+
+  <h2>Alertas gravados</h2>
+  <ul id="alerts"></ul>
+</aside>
+<div id="map"></div>
+<div id="toast" role="alert" hidden></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+const $ = id => document.getElementById(id);
+const map = L.map("map", { worldCopyJump: true }).setView([35.68, 139.69], 5);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 18, attribution: '&copy; OpenStreetMap'
+}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const liveLayer = L.layerGroup().addTo(map);
+let center = [35.68, 139.69];
+
+const color = m => m >= 6 ? "#e53935" : m >= 5 ? "#fb8c00" : m >= 4 ? "#fdd835" : m >= 2 ? "#9ccc65" : "#90caf9";
+const format = m => m == null ? "?" : m.toFixed(1);
+const when = iso => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+async function getJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+function marker(quake, target) {
+  const popup = element("div");
+  popup.append(element("strong", `M ${format(quake.mag)} · ${quake.place}`),
+    element("div", when(quake.time)),
+    element("div", quake.depthKm == null ? "" : `Profundidade: ${quake.depthKm.toFixed(0)} km`));
+  if (quake.url?.startsWith("https://")) {
+    const link = element("a", "Ver no USGS");
+    link.href = quake.url; link.target = "_blank"; link.rel = "noopener";
+    popup.append(link);
+  }
+  return L.circleMarker([quake.lat, quake.lon], {
+    radius: 3 + Math.max(quake.mag ?? 0, 0) * 1.8, color: color(quake.mag ?? 0), weight: 1, fillOpacity: .6
+  }).bindPopup(popup).addTo(target);
+}
+
+function item(mag, title, time, onClick) {
+  const li = element("li");
+  const body = element(onClick ? "button" : "div");
+  if (!onClick) body.style.display = "flex", body.style.gap = "8px";
+  else body.type = "button", body.addEventListener("click", onClick);
+  const badge = element("span", format(mag), "mag");
+  badge.style.background = color(mag ?? 0);
+  const text = element("span", title);
+  text.append(element("small", when(time)));
+  body.append(badge, text);
+  li.append(body);
+  return li;
+}
+
+let searchId = 0;
+async function search(fit) {
+  if (!$("search").checkValidity()) return;
+  const id = ++searchId;
+  const [lat, lon] = center;
+  const km = Number($("km").value);
+  const params = new URLSearchParams({ lat, lon, km, days: $("days").value });
+  if ($("minMag").value !== "") params.set("minMag", $("minMag").value);
+  try {
+    const quakes = await getJson(`/quakes/near?${params}`);
+    if (id !== searchId) return;
+    layer.clearLayers();
+    const circle = L.circle(center, { radius: km * 1000, dashArray: "6 6", weight: 1, fill: false }).addTo(layer);
+    if (fit) map.fitBounds(circle.getBounds());
+    const markers = new Map(quakes.map(q => [q.id, marker(q, layer)]));
+    const mags = quakes.map(q => q.mag).filter(m => m != null);
+    $("count").textContent = quakes.length >= 500 ? "500+" : quakes.length;
+    $("strongest").textContent = mags.length ? format(Math.max(...mags)) : "–";
+    $("average").textContent = mags.length ? format(mags.reduce((a, b) => a + b, 0) / mags.length) : "–";
+    const top = [...quakes].sort((a, b) => (b.mag ?? -99) - (a.mag ?? -99)).slice(0, 10);
+    $("top").replaceChildren(...top.map(q => item(q.mag, q.place, q.time, () => {
+      map.setView([q.lat, q.lon], Math.max(map.getZoom(), 6));
+      markers.get(q.id).openPopup();
+    })));
+    $("status").textContent = !quakes.length
+      ? "Nada encontrado. Tente um raio maior ou mais dias."
+      : quakes.length >= 500 ? "Mostrando só os 500 mais próximos." : "Clique no mapa para buscar em outro ponto.";
+  } catch (error) {
+    $("status").textContent = `Falha na busca (${error.message}).`;
+  }
+}
+
+async function loadStats() {
+  try {
+    const rows = await getJson(`/stats/per-day?days=${$("days").value || 7}`);
+    const max = Math.max(1, ...rows.map(r => r.total));
+    $("perDay").replaceChildren(...rows.map(r => {
+      const row = element("div", null, "bar");
+      row.title = `${r.total} eventos, maior ${format(r.max)}, média ${format(r.avg)}`;
+      const track = element("span"), fill = element("i");
+      fill.style.width = `${100 * r.total / max}%`;
+      track.append(fill);
+      row.append(element("span", r.date.slice(8) + "/" + r.date.slice(5, 7)), track, element("span", r.total));
+      return row;
+    }));
+    const alerts = await getJson("/alerts");
+    $("alerts").replaceChildren(...(alerts.length
+      ? alerts.map(a => item(a.mag, a.place, a.quakeTime))
+      : [element("li", "Nenhum alerta ainda.")]));
+  } catch (error) {
+    $("status").textContent = `Falha ao carregar estatísticas (${error.message}).`;
+  }
+}
+
+let source, toastTimer;
+function connect() {
+  source?.close();
+  const min = $("liveMag").value || 0;
+  source = new EventSource(`/events/stream?minMag=${encodeURIComponent(min)}`);
+  source.onopen = () => $("live").textContent = `Conectado. Avisando a partir da magnitude ${min}.`;
+  source.onerror = () => $("live").textContent = "Sem conexão. Reconectando...";
+  source.onmessage = event => {
+    const quake = JSON.parse(event.data);
+    const m = marker(quake, liveLayer);
+    $("toast").textContent = `M ${format(quake.mag)} · ${quake.place}`;
+    $("toast").hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $("toast").hidden = true, 8000);
+    $("liveList").prepend(item(quake.mag, quake.place, quake.time, () => {
+      map.setView([quake.lat, quake.lon], 6); m.openPopup();
+    }));
+    while ($("liveList").children.length > 5) {
+      $("liveList").lastChild.remove();
+      liveLayer.removeLayer(liveLayer.getLayers()[0]);
+    }
+    search(false); loadStats();
+  };
+}
+
+function refresh(fit) { search(fit); loadStats(); }
+$("search").addEventListener("submit", e => { e.preventDefault(); refresh(true); });
+$("region").addEventListener("change", () => { center = $("region").value.split(",").map(Number); refresh(true); });
+$("liveMag").addEventListener("change", connect);
+map.on("click", e => {
+  const point = e.latlng.wrap();
+  center = [point.lat, point.lng];
+  $("region").value = "";
+  search(false);
+});
+
+refresh(true);
+connect();
+setInterval(() => refresh(false), 60000);
+</script>
+</body>
+</html>
