@@ -15,11 +15,13 @@ logging.basicConfig(level=logging.INFO)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     container = build_container()
     app.state.container = container
-    tasks = [
-        asyncio.create_task(container.collector.run(), name="usgs-collector"),
-        asyncio.create_task(container.watcher.run(), name="alert-watcher"),
-    ]
+    tasks: list[asyncio.Task[None]] = []
     try:
+        await container.indexes.initialize()
+        tasks = [
+            asyncio.create_task(container.collector.run(), name="usgs-collector"),
+            asyncio.create_task(container.watcher.run(), name="alert-watcher"),
+        ]
         yield
     finally:
         for task in tasks:
@@ -27,6 +29,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         for task in tasks:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        await container.close()
 
 
 app = FastAPI(title="Quake Radar", lifespan=lifespan)
