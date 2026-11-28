@@ -15,6 +15,7 @@ from quakeradar.feed.client import UsgsFeedClient
 from quakeradar.feed.parser import UsgsParser
 from quakeradar.persistence.indexes import QuakeIndexInitializer
 from quakeradar.persistence.repository import MongoAlertRepository, MongoQuakeRepository
+from quakeradar.persistence.stats import MongoQuakeStatsRepository
 from quakeradar.realtime.broadcaster import QuakeBroadcaster
 from quakeradar.workers.collector import UsgsCollector
 from quakeradar.workers.watcher import AlertWatcher
@@ -27,6 +28,7 @@ class Container:
     http: httpx.AsyncClient
     indexes: QuakeIndexInitializer
     repo: MongoQuakeRepository
+    stats: MongoQuakeStatsRepository
     alerts: MongoAlertRepository
     broadcaster: QuakeBroadcaster
     dispatcher: AlertDispatcher
@@ -60,6 +62,7 @@ def build_container(settings: Settings | None = None) -> Container:
         http=http,
         indexes=QuakeIndexInitializer(database, settings.mongo.retention_days),
         repo=repo,
+        stats=MongoQuakeStatsRepository(database["quakes"]),
         alerts=alerts,
         broadcaster=broadcaster,
         dispatcher=dispatcher,

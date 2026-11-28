@@ -4,8 +4,11 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
+from quakeradar.api.routes import router
 from quakeradar.composition import build_container
 
 logging.basicConfig(level=logging.INFO)
@@ -34,8 +37,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Quake Radar", lifespan=lifespan)
+app.include_router(router)
 
 
-@app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok"}
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+    details = [{"field": str(e["loc"][-1]), "message": e["msg"]} for e in error.errors()]
+    return JSONResponse({"detail": details}, status_code=400)
+
