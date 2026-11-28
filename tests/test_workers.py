@@ -2,6 +2,8 @@ import asyncio
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 
+from pymongo.errors import OperationFailure
+
 from quakeradar.config import CollectorSettings
 from quakeradar.domain.quake import Quake
 from quakeradar.workers.collector import UsgsCollector
@@ -63,3 +65,27 @@ async def test_watcher_dispatches_each_inserted_quake():
     await asyncio.sleep(0.05)
     task.cancel()
     assert [q.id for q in dispatcher.seen] == ["a", "b"]
+
+
+class FlakyRepo(FakeRepo):
+    def __init__(self, to_watch: list[Quake]) -> None:
+        super().__init__(to_watch)
+        self.attempts = 0
+
+    async def watch_inserts(self) -> AsyncIterator[Quake]:
+        self.attempts += 1
+        if self.attempts == 1:
+            raise OperationFailure("not a replica set", code=40573)
+        async for quake in super().watch_inserts():
+            yield quake
+
+
+async def test_watcher_retries_after_failure():
+    dispatcher = FakeDispatcher()
+    repo = FlakyRepo([make_quake("a")])
+    watcher = AlertWatcher(repo, dispatcher, retry_delay=0.01)
+    task = asyncio.create_task(watcher.run())
+    await asyncio.sleep(0.1)
+    task.cancel()
+    assert repo.attempts == 2
+    assert [q.id for q in dispatcher.seen] == ["a"]
