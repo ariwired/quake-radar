@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any, Protocol
 
 from pymongo import ReplaceOne
@@ -20,6 +21,8 @@ MAX_RESULTS = 500
 class QuakeRepository(Protocol):
     async def upsert_many(self, quakes: Sequence[Quake]) -> None: ...
 
+    async def latest_time(self) -> datetime | None: ...
+
     def watch_inserts(self) -> AsyncIterator[Quake]: ...
 
 
@@ -39,6 +42,10 @@ class MongoQuakeRepository:
             return
         operations = [ReplaceOne({"_id": q.id}, quake_to_document(q), upsert=True) for q in quakes]
         await self._collection.bulk_write(operations, ordered=False)
+
+    async def latest_time(self) -> datetime | None:
+        doc = await self._collection.find_one({}, {"time": 1}, sort=[("time", -1)])
+        return None if doc is None else doc["time"]
 
     async def find_near(
         self, lat: float, lon: float, km: float, days: int, min_mag: float | None

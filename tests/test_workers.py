@@ -1,7 +1,8 @@
 import asyncio
 from collections.abc import AsyncIterator, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+import pytest
 from pymongo.errors import OperationFailure
 
 from quakeradar.config import CollectorSettings
@@ -25,9 +26,15 @@ class FakeFeed:
 
 
 class FakeRepo:
-    def __init__(self, to_watch: list[Quake] | None = None) -> None:
+    def __init__(
+        self, to_watch: list[Quake] | None = None, latest: datetime | None = None
+    ) -> None:
         self.upserted: list[Quake] = []
         self.to_watch = to_watch or []
+        self.latest = latest
+
+    async def latest_time(self) -> datetime | None:
+        return self.latest
 
     async def upsert_many(self, quakes: Sequence[Quake]) -> None:
         self.upserted.extend(quakes)
@@ -56,6 +63,21 @@ async def test_collector_runs_backfill_then_live_feed():
     assert feed.calls[0] == "all_month"
     assert "all_hour" in feed.calls
     assert repo.upserted
+
+
+@pytest.mark.parametrize(
+    ("hours_ago", "expected"),
+    [(0.2, "all_hour"), (5, "all_day"), (72, "all_week"), (480, "all_month")],
+)
+async def test_collector_catches_up_with_smallest_feed(hours_ago, expected):
+    feed = FakeFeed([])
+    latest = datetime.now(UTC) - timedelta(hours=hours_ago)
+    task = asyncio.create_task(
+        UsgsCollector(feed, FakeRepo(latest=latest), CollectorSettings()).run()
+    )
+    await asyncio.sleep(0.05)
+    task.cancel()
+    assert feed.calls == [expected]
 
 
 async def test_watcher_dispatches_each_inserted_quake():
