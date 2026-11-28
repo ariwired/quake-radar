@@ -3,12 +3,19 @@ from dataclasses import dataclass
 import httpx
 from pymongo import AsyncMongoClient
 
-from quakeradar.alerts.dispatcher import AlertDispatcher, NullAlertDispatcher
+from quakeradar.alerts.dispatcher import AlertDispatcher, DefaultAlertDispatcher
+from quakeradar.alerts.notifiers import (
+    AlertNotifier,
+    LogAlertNotifier,
+    StoreAlertNotifier,
+    WebhookAlertNotifier,
+)
 from quakeradar.config import Settings
 from quakeradar.feed.client import UsgsFeedClient
 from quakeradar.feed.parser import UsgsParser
 from quakeradar.persistence.indexes import QuakeIndexInitializer
-from quakeradar.persistence.repository import MongoQuakeRepository
+from quakeradar.persistence.repository import MongoAlertRepository, MongoQuakeRepository
+from quakeradar.realtime.broadcaster import QuakeBroadcaster
 from quakeradar.workers.collector import UsgsCollector
 from quakeradar.workers.watcher import AlertWatcher
 
@@ -20,6 +27,8 @@ class Container:
     http: httpx.AsyncClient
     indexes: QuakeIndexInitializer
     repo: MongoQuakeRepository
+    alerts: MongoAlertRepository
+    broadcaster: QuakeBroadcaster
     dispatcher: AlertDispatcher
     collector: UsgsCollector
     watcher: AlertWatcher
@@ -36,7 +45,13 @@ def build_container(settings: Settings | None = None) -> Container:
     http = httpx.AsyncClient(base_url=settings.collector.base_url, timeout=30)
 
     repo = MongoQuakeRepository(database["quakes"])
-    dispatcher = NullAlertDispatcher()
+    alerts = MongoAlertRepository(database["alerts"])
+    broadcaster = QuakeBroadcaster()
+
+    notifiers: list[AlertNotifier] = [StoreAlertNotifier(alerts), LogAlertNotifier()]
+    if settings.alert.webhook_url:
+        notifiers.append(WebhookAlertNotifier(http, settings.alert.webhook_url))
+    dispatcher = DefaultAlertDispatcher(broadcaster, notifiers, settings.alert)
 
     feed = UsgsFeedClient(http, UsgsParser())
     return Container(
@@ -45,6 +60,8 @@ def build_container(settings: Settings | None = None) -> Container:
         http=http,
         indexes=QuakeIndexInitializer(database, settings.mongo.retention_days),
         repo=repo,
+        alerts=alerts,
+        broadcaster=broadcaster,
         dispatcher=dispatcher,
         collector=UsgsCollector(feed, repo, settings.collector),
         watcher=AlertWatcher(repo, dispatcher),

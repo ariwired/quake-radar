@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from quakeradar.composition import build_container
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @asynccontextmanager
