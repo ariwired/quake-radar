@@ -12,3 +12,12 @@ class Quake:
     url: str | None
     lon: float
     lat: float
+
+
+@dataclass(frozen=True, slots=True)
+class Alert:
+    quake_id: str
+    mag: float
+    place: str
+    quake_time: datetime
+    created_at: datetime
