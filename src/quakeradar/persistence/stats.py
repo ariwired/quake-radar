@@ -72,7 +72,7 @@ class MongoQuakeStatsRepository:
             "returned": stats["nReturned"],
             "documentsExamined": stats["totalDocsExamined"],
             "keysExamined": stats["totalKeysExamined"],
-            "totalDocuments": await self._collection.count_documents({}),
+            "totalDocuments": await self._collection.estimated_document_count(),
         }
 
     async def _aggregate(self, pipeline: list[dict[str, Any]]) -> list[dict[str, Any]]:

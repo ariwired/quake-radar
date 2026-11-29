@@ -17,9 +17,28 @@ jobs:
       - run: ruff check src tests
       - run: pytest
 
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start MongoDB replica set
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0
+          until docker exec mongo mongosh --quiet --eval "db.hello().ok"; do sleep 2; done
+          docker exec mongo mongosh --quiet --eval \
+            "rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]})"
+          until docker exec mongo mongosh --quiet --eval "db.hello().isWritablePrimary || quit(1)"; do sleep 2; done
+      - run: pip install -e ".[dev]"
+      - run: pytest tests/test_mongo.py -rs
+        env:
+          MONGO_TEST_URI: mongodb://localhost:27017/?directConnection=true
+
   docker:
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, integration]
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t quakeradar .

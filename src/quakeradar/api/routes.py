@@ -69,6 +69,9 @@ async def latest_alerts(services: Services):
 async def stream(
     services: Services, min_mag: Annotated[float, Query(alias="minMag")] = 0
 ) -> EventSourceResponse:
+    if services.broadcaster.full:
+        raise HTTPException(503, "Limite de conexões ao vivo atingido")
+
     async def events() -> AsyncIterator[dict[str, str]]:
         with services.broadcaster.subscribe() as queue:
             while True:

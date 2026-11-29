@@ -1,6 +1,9 @@
 import asyncio
 from collections.abc import AsyncIterator, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from pymongo.errors import OperationFailure
 
 from quakeradar.config import CollectorSettings
 from quakeradar.domain.quake import Quake
@@ -23,9 +26,15 @@ class FakeFeed:
 
 
 class FakeRepo:
-    def __init__(self, to_watch: list[Quake] | None = None) -> None:
+    def __init__(
+        self, to_watch: list[Quake] | None = None, latest: datetime | None = None
+    ) -> None:
         self.upserted: list[Quake] = []
         self.to_watch = to_watch or []
+        self.latest = latest
+
+    async def latest_time(self) -> datetime | None:
+        return self.latest
 
     async def upsert_many(self, quakes: Sequence[Quake]) -> None:
         self.upserted.extend(quakes)
@@ -56,6 +65,21 @@ async def test_collector_runs_backfill_then_live_feed():
     assert repo.upserted
 
 
+@pytest.mark.parametrize(
+    ("hours_ago", "expected"),
+    [(0.2, "all_hour"), (5, "all_day"), (72, "all_week"), (480, "all_month")],
+)
+async def test_collector_catches_up_with_smallest_feed(hours_ago, expected):
+    feed = FakeFeed([])
+    latest = datetime.now(UTC) - timedelta(hours=hours_ago)
+    task = asyncio.create_task(
+        UsgsCollector(feed, FakeRepo(latest=latest), CollectorSettings()).run()
+    )
+    await asyncio.sleep(0.05)
+    task.cancel()
+    assert feed.calls == [expected]
+
+
 async def test_watcher_dispatches_each_inserted_quake():
     quakes = [make_quake("a"), make_quake("b")]
     dispatcher = FakeDispatcher()
@@ -63,3 +87,27 @@ async def test_watcher_dispatches_each_inserted_quake():
     await asyncio.sleep(0.05)
     task.cancel()
     assert [q.id for q in dispatcher.seen] == ["a", "b"]
+
+
+class FlakyRepo(FakeRepo):
+    def __init__(self, to_watch: list[Quake]) -> None:
+        super().__init__(to_watch)
+        self.attempts = 0
+
+    async def watch_inserts(self) -> AsyncIterator[Quake]:
+        self.attempts += 1
+        if self.attempts == 1:
+            raise OperationFailure("not a replica set", code=40573)
+        async for quake in super().watch_inserts():
+            yield quake
+
+
+async def test_watcher_retries_after_failure():
+    dispatcher = FakeDispatcher()
+    repo = FlakyRepo([make_quake("a")])
+    watcher = AlertWatcher(repo, dispatcher, retry_delay=0.01)
+    task = asyncio.create_task(watcher.run())
+    await asyncio.sleep(0.1)
+    task.cancel()
+    assert repo.attempts == 2
+    assert [q.id for q in dispatcher.seen] == ["a"]

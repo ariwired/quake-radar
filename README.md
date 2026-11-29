@@ -1,7 +1,7 @@
 # Quake Radar
 
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB)
-![MongoDB 7](https://img.shields.io/badge/MongoDB-7-47A248)
+![MongoDB 8](https://img.shields.io/badge/MongoDB-8-47A248)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 Mapa de terremotos recentes. A aplicação lê o feed público do USGS a cada minuto, salva os eventos no MongoDB e mostra tudo em um mapa.
@@ -27,7 +27,7 @@ Com Docker:
 docker compose up --build
 ```
 
-Depois abra http://localhost:5000. Na primeira vez a aplicação baixa o último mês de dados (cerca de 10 mil eventos), então o mapa demora alguns segundos para aparecer preenchido.
+Depois abra http://localhost:5000. Na primeira vez a aplicação baixa o último mês de dados (cerca de 10 mil eventos), então o mapa demora alguns segundos para aparecer preenchido. Nas próximas vezes ela baixa só o período em que ficou parada.
 
 Para configurar o alerta ou o webhook, copie `.env.example` para `.env` e edite:
 
@@ -50,7 +50,7 @@ No PowerShell, o ambiente é ativado com `.venv\Scripts\Activate.ps1`.
 
 ### Com um MongoDB já instalado
 
-O projeto usa change streams, que só funcionam em replica set. Adicione ao `mongod.cfg`:
+O projeto usa change streams, que só funcionam em replica set. Sem isso, a busca e as estatísticas funcionam, mas os alertas ficam desativados e o log avisa. Para ativar, adicione ao `mongod.cfg`:
 
 ```yaml
 replication:
@@ -70,6 +70,12 @@ Se preferir o MongoDB do Docker e a porta 27017 estiver ocupada, defina `MONGO_P
 ```bash
 ruff check src tests
 pytest
+```
+
+Os testes com MongoDB só rodam quando `MONGO_TEST_URI` aponta para um MongoDB em replica set. Cada teste cria e apaga um banco próprio. No CI eles rodam sempre.
+
+```bash
+MONGO_TEST_URI="mongodb://localhost:27017/?directConnection=true" pytest
 ```
 
 ## Publicação
@@ -97,7 +103,7 @@ As opções estão em `src/quakeradar/config.py` e podem ser alteradas por vari�
 | `MONGO__DATABASE` | `quakeradar` | Nome do banco |
 | `MONGO__RETENTION_DAYS` | `30` | Dias até um evento ser apagado |
 | `COLLECTOR__BASE_URL` | feeds do USGS | Endereço base dos feeds GeoJSON |
-| `COLLECTOR__BACKFILL_FEED` | `all_month` | Feed carregado ao iniciar |
+| `COLLECTOR__BACKFILL_FEED` | `all_month` | Feed carregado ao iniciar com o banco vazio ou parado há mais de alguns dias |
 | `COLLECTOR__LIVE_FEED` | `all_hour` | Feed consultado a cada ciclo |
 | `COLLECTOR__INTERVAL_SECONDS` | `60` | Intervalo entre consultas |
 | `ALERT__MIN_MAGNITUDE` | `5.0` | Magnitude mínima para salvar o alerta e enviar o webhook |
@@ -185,7 +191,7 @@ No Docker, o MongoDB roda como replica set de um nó, iniciado pelo healthcheck 
 | `GET /stats/by-region` | `days` (30) | As 15 regiões com mais eventos |
 | `GET /stats/explain` | `lat`, `lon`, `km`, `semIndice` | Plano e documentos examinados |
 | `GET /alerts` | | Os 20 alertas mais recentes |
-| `GET /events/stream` | `minMag` (0) | Eventos novos via Server-Sent Events |
+| `GET /events/stream` | `minMag` (0) | Eventos novos via Server-Sent Events. Retorna `503` acima de 200 conexões |
 | `GET /health` | | Situação da conexão com o MongoDB |
 
 `lat` vai de -90 a 90, `lon` de -180 a 180, `km` de 1 a 20000 e `days` de 1 a 30. Valores fora disso retornam `400`.
@@ -208,14 +214,14 @@ Exemplo de `explain` em uma base com cerca de 9.500 eventos:
 ## Limitações
 
 - As conexões dos navegadores ficam na memória, então o projeto foi feito para rodar em uma instância só. Com duas, cada alerta seria enviado em dobro.
-- A API não tem autenticação.
+- A API não tem autenticação nem limite de requisições. Só as conexões ao vivo são limitadas, a 200 por instância; acima disso `/events/stream` retorna `503`.
 - O feed do USGS tem alguns minutos de atraso. Não use para decisões de segurança.
 
 ## Problemas comuns
 
 **A busca em Recife não retorna nada.** Há pouca atividade sísmica no Brasil. Teste com Tóquio, Santiago, São Francisco ou Jacarta.
 
-**O log mostra "Change stream interrompido".** O MongoDB não está em replica set.
+**O log mostra "Alertas desativados".** O MongoDB não está em replica set. Veja [Com um MongoDB já instalado](#com-um-mongodb-já-instalado).
 
 **A aplicação não conecta fora do Docker.** Confira se a conexão tem `directConnection=true` e se o contêiner está ativo (`docker compose ps`).
 
