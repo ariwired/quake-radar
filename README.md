@@ -6,6 +6,10 @@
 
 Mapa de terremotos recentes. A aplicação lê o feed público do USGS a cada minuto, salva os eventos no MongoDB e mostra tudo em um mapa.
 
+**Site:** https://quake-radar.onrender.com
+
+O site roda no plano gratuito do Render e pode levar até um minuto para abrir se ficou um tempo sem acessos.
+
 Os dados vêm do [USGS Earthquake Hazards Program](https://earthquake.usgs.gov/earthquakes/feed/) e não exigem chave de API.
 
 ## O que dá para fazer
