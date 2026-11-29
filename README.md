@@ -4,40 +4,40 @@
 ![MongoDB 7](https://img.shields.io/badge/MongoDB-7-47A248)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-Mapa de terremotos quase em tempo real. Um serviço em Python consulta o feed público do USGS a cada minuto, guarda os eventos no MongoDB e os exibe numa página com mapa. É possível buscar terremotos num raio de X km de qualquer ponto, ver estatísticas e receber um alerta ao vivo no navegador (e opcionalmente no Discord ou Slack) quando entra um evento acima de uma magnitude escolhida.
+Mapa de terremotos recentes. A aplicação lê o feed público do USGS a cada minuto, salva os eventos no MongoDB e mostra tudo em um mapa.
 
-Projeto de estudo de MongoDB com Python. Os dados são do [USGS Earthquake Hazards Program](https://earthquake.usgs.gov/earthquakes/feed/), públicos e sem chave de API.
+Os dados vêm do [USGS Earthquake Hazards Program](https://earthquake.usgs.gov/earthquakes/feed/) e não exigem chave de API.
 
-## Funcionalidades
+## O que dá para fazer
 
-- Coleta automática do feed do USGS: um mês de histórico na partida e atualização a cada 60 segundos.
-- Busca por proximidade: "terremotos num raio de 500 km de Tóquio nos últimos 7 dias".
-- Mapa com círculos coloridos e dimensionados pela magnitude, popup com detalhes e link para o USGS.
-- Estatísticas calculadas no banco: por dia, por faixa de magnitude e por região.
-- Alerta em tempo real no navegador (Server-Sent Events) com magnitude mínima escolhida pelo usuário.
-- Alertas persistidos e notificação opcional por webhook (Discord ou Slack) acima de um limite do servidor.
-- Prova do ganho do índice geoespacial com `explain()`.
-- Descarte automático de eventos com mais de 30 dias.
+- Buscar terremotos em um raio ao redor de um ponto, por exemplo 500 km de Tóquio nos últimos 7 dias.
+- Ver os eventos no mapa, com cor e tamanho de acordo com a magnitude.
+- Consultar estatísticas por dia, faixa de magnitude e região.
+- Receber um aviso no navegador quando entra um evento acima da magnitude escolhida.
+- Enviar alertas para o Discord ou o Slack por webhook.
+- Comparar a busca com e sem índice geoespacial usando `explain()`.
+
+Eventos com mais de 30 dias são apagados.
 
 ## Como rodar
 
-Pré-requisito: Docker. Para desenvolvimento local também é preciso o Python 3.12.
-
-### Um comando
+Com Docker:
 
 ```bash
 docker compose up --build
 ```
 
-Abra http://localhost:5000. Na primeira execução o serviço baixa o último mês de terremotos (cerca de 10 mil eventos), então o mapa leva alguns segundos para encher.
+Depois abra http://localhost:5000. Na primeira vez a aplicação baixa o último mês de dados (cerca de 10 mil eventos), então o mapa demora alguns segundos para aparecer preenchido.
 
-Para definir o limite de alerta ou o webhook, copie `.env.example` para `.env` e edite:
+Para configurar o alerta ou o webhook, copie `.env.example` para `.env` e edite:
 
 ```bash
 cp .env.example .env
 ```
 
-### Desenvolvimento local
+### Sem Docker para a aplicação
+
+Requer Python 3.12 ou mais recente.
 
 ```bash
 docker compose up -d mongo
@@ -46,158 +46,102 @@ pip install -e ".[dev]"
 uvicorn quakeradar.main:app --app-dir src --port 5000
 ```
 
-Rodar os testes:
+No PowerShell, o ambiente é ativado com `.venv\Scripts\Activate.ps1`.
+
+### Com um MongoDB já instalado
+
+O projeto usa change streams, que só funcionam em replica set. Adicione ao `mongod.cfg`:
+
+```yaml
+replication:
+  replSetName: rs0
+```
+
+Reinicie o serviço como administrador (`Restart-Service MongoDB`) e rode uma vez no `mongosh` ou no shell do Compass:
+
+```js
+rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] })
+```
+
+Se preferir o MongoDB do Docker e a porta 27017 estiver ocupada, defina `MONGO_PORT=27018` no `.env` e use a mesma porta na conexão.
+
+### Testes
 
 ```bash
+ruff check src tests
 pytest
 ```
 
+## Publicação
+
+### Render e MongoDB Atlas
+
+1. Crie um cluster gratuito no [Atlas](https://www.mongodb.com/atlas) e um usuário com senha forte.
+2. Em *Network Access*, libere o acesso da hospedagem. Como o IP de saída pode mudar, o mais simples é `0.0.0.0/0`. Nesse caso a senha é a única proteção.
+3. No [Render](https://render.com), crie um *Web Service* a partir do repositório, escolha **Docker** e informe `/health` em *Health Check Path*.
+4. Crie a variável `MONGO__CONNECTION_STRING` com o endereço `mongodb+srv://...` do Atlas, sem `directConnection`.
+
+No plano gratuito, o serviço [para depois de 15 minutos sem acessos](https://render.com/docs/faq) e a coleta para junto. Um monitor externo que chame `/health` a cada 10 minutos evita a pausa.
+
+### Servidor próprio
+
+Em um Linux com Docker, rode `docker compose up -d --build` e libere a porta 5000 no firewall. Os contêineres voltam sozinhos quando a máquina reinicia. A Oracle oferece VMs [Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm), mas pode recolher as que ficam ociosas.
+
 ## Configuração
 
-As opções ficam em `src/quakeradar/config.py` (pydantic-settings) e podem ser sobrescritas por variáveis de ambiente ou pelo `.env`, usando `__` para separar o grupo do campo.
+As opções estão em `src/quakeradar/config.py` e podem ser alteradas por variáveis de ambiente ou pelo `.env`.
 
-| Opção | Variável de ambiente | Padrão | Descrição |
-|---|---|---|---|
-| `mongo.connection_string` | `MONGO__CONNECTION_STRING` | `mongodb://localhost:27017/?directConnection=true` | Conexão com o MongoDB |
-| `mongo.database` | `MONGO__DATABASE` | `quakeradar` | Nome do banco |
-| `mongo.retention_days` | `MONGO__RETENTION_DAYS` | `30` | Dias até o TTL apagar um evento |
-| `collector.base_url` | `COLLECTOR__BASE_URL` | URL dos feeds do USGS | Base dos feeds GeoJSON |
-| `collector.backfill_feed` | `COLLECTOR__BACKFILL_FEED` | `all_month` | Feed carregado na partida |
-| `collector.live_feed` | `COLLECTOR__LIVE_FEED` | `all_hour` | Feed consultado a cada ciclo |
-| `collector.interval_seconds` | `COLLECTOR__INTERVAL_SECONDS` | `60` | Intervalo entre consultas |
-| `alert.min_magnitude` | `ALERT__MIN_MAGNITUDE` | `5.0` | Magnitude mínima para gravar alerta e acionar notificadores |
-| `alert.max_event_age_hours` | `ALERT__MAX_EVENT_AGE_HOURS` | `6` | Eventos mais velhos que isso são ignorados pelo alerta |
-| `alert.webhook_url` | `ALERT__WEBHOOK_URL` | vazio | URL de webhook do Discord ou Slack |
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MONGO__CONNECTION_STRING` | `mongodb://localhost:27017/?directConnection=true` | Conexão com o MongoDB |
+| `MONGO__DATABASE` | `quakeradar` | Nome do banco |
+| `MONGO__RETENTION_DAYS` | `30` | Dias até um evento ser apagado |
+| `COLLECTOR__BASE_URL` | feeds do USGS | Endereço base dos feeds GeoJSON |
+| `COLLECTOR__BACKFILL_FEED` | `all_month` | Feed carregado ao iniciar |
+| `COLLECTOR__LIVE_FEED` | `all_hour` | Feed consultado a cada ciclo |
+| `COLLECTOR__INTERVAL_SECONDS` | `60` | Intervalo entre consultas |
+| `ALERT__MIN_MAGNITUDE` | `5.0` | Magnitude mínima para salvar o alerta e enviar o webhook |
+| `ALERT__MAX_EVENT_AGE_HOURS` | `6` | Eventos mais antigos não geram alerta |
+| `ALERT__WEBHOOK_URL` | vazio | Webhook do Discord ou Slack |
 
-O alerta ao vivo no navegador tem limite próprio, escolhido na página. O limite do servidor (`alert.min_magnitude`) controla só o que é gravado e enviado ao webhook.
+O aviso no navegador usa a magnitude escolhida na própria página. `ALERT__MIN_MAGNITUDE` vale só para o que é salvo e enviado ao webhook.
 
-## Arquitetura
-
-### Visão geral
+## Como funciona
 
 ```mermaid
 flowchart LR
-    USGS[(Feed USGS GeoJSON)]
-
-    subgraph App[Aplicação FastAPI]
-        Collector[UsgsCollector]
-        FeedClient[UsgsFeedClient e UsgsParser]
-        Repos[Repositórios]
-        Watcher[AlertWatcher]
-        Dispatcher[AlertDispatcher]
-        Hub[QuakeBroadcaster]
-        Notifiers[Notificadores]
-        Api[Endpoints HTTP e SSE]
-    end
-
-    Mongo[(MongoDB quakes e alerts)]
-    Browser[Navegador com Leaflet]
-    Webhook[Discord ou Slack]
-
-    Collector --> FeedClient
-    FeedClient -->|HTTP a cada 60 s| USGS
-    Collector -->|upsert em lote| Repos
-    Repos <--> Mongo
-    Mongo -->|change stream| Watcher
-    Watcher --> Dispatcher
-    Dispatcher --> Hub
-    Dispatcher --> Notifiers
-    Notifiers --> Repos
-    Notifiers -.-> Webhook
-    Hub -->|SSE| Api
-    Api -->|HTTP e SSE| Browser
-    Api --> Repos
+    USGS[(Feed do USGS)] -->|a cada 60 s| Collector[UsgsCollector]
+    Collector -->|upsert em lote| Mongo[(MongoDB)]
+    Mongo -->|change stream| Watcher[AlertWatcher]
+    Watcher --> Dispatcher[AlertDispatcher]
+    Dispatcher -->|SSE| Browser[Navegador]
+    Dispatcher --> Alerts[Banco, log e webhook]
+    Browser -->|HTTP| Api[API FastAPI]
+    Api --> Mongo
 ```
 
-### Fluxo de ingestão e alerta
+Só eventos novos disparam alertas. Quando o USGS corrige um evento que já existe, o documento é substituído e o change stream ignora essa operação, então o mesmo terremoto não avisa duas vezes.
 
-```mermaid
-sequenceDiagram
-    participant C as UsgsCollector
-    participant M as MongoDB
-    participant W as AlertWatcher
-    participant D as AlertDispatcher
-    participant B as QuakeBroadcaster
-    participant N as Notificadores
-    participant U as Navegador
-
-    C->>M: upsert em lote (ReplaceOne com upsert)
-    M-->>W: change stream, operação insert
-    W->>D: dispatch(quake)
-    D->>D: descarta se mais velho que MaxEventAgeHours
-    D->>B: publish(quake)
-    B-->>U: data com o evento, se mag >= limite do usuário
-    D->>N: notify, se mag >= Alert:MinMagnitude
-    N->>M: grava em alerts
-    N-->>N: log e webhook opcional
-```
-
-Só inserções disparam o fluxo. Quando o USGS revisa um evento existente, o upsert vira uma substituição, que o change stream filtrado ignora. Assim o mesmo terremoto nunca gera dois alertas.
-
-### Camadas e dependências
-
-```mermaid
-flowchart TD
-    Api --> Persistence
-    Api --> Realtime
-    Workers --> Feed
-    Workers --> Persistence
-    Workers --> Alerts
-    Alerts --> Realtime
-    Alerts --> Persistence
-    Feed --> Domain
-    Persistence --> Domain
-    Realtime --> Domain
-    Alerts --> Domain
-```
-
-O domínio não depende de nada do projeto. As camadas de cima conversam com interfaces, e as implementações concretas são ligadas em `composition.py`.
-
-### Estrutura de pastas
+### Pastas
 
 ```
-quake-radar/
-├── .github/workflows/ci.yml          # lint, testes e build da imagem Docker
-├── src/quakeradar/
-│   ├── domain/                       # Quake e Alert (documentos do MongoDB)
-│   ├── feed/                         # FeedClient, UsgsFeedClient e UsgsParser
-│   ├── persistence/                  # repositórios, consultas e índices
-│   ├── realtime/                     # QuakeBroadcaster e assinaturas SSE
-│   ├── alerts/                       # AlertDispatcher e notificadores
-│   ├── workers/                      # UsgsCollector e AlertWatcher (tarefas asyncio)
-│   ├── api/                          # rotas FastAPI e contratos
-│   ├── static/index.html             # página com mapa
-│   ├── config.py                     # configurações (pydantic-settings)
-│   ├── composition.py                # raiz de composição das dependências
-│   └── main.py                       # app FastAPI e ciclo de vida dos workers
-├── tests/                            # testes pytest
-├── Dockerfile
-├── docker-compose.yml                # MongoDB em replica set e a aplicação
-├── pyproject.toml
-└── README.md
+src/quakeradar/
+├── domain/          Quake e Alert
+├── feed/            download e leitura do GeoJSON
+├── persistence/     consultas, estatísticas e índices
+├── realtime/        distribuição dos eventos para os navegadores
+├── alerts/          filtro e envio de alertas
+├── workers/         coleta e escuta do change stream
+├── api/             rotas e formatos de resposta
+├── static/          página do mapa
+├── config.py        configurações
+├── composition.py   montagem das dependências
+└── main.py          aplicação FastAPI
 ```
 
-### Componentes
+## MongoDB
 
-| Componente | Responsabilidade |
-|---|---|
-| `UsgsCollector` | Tarefa asyncio em segundo plano. Carrega o histórico na partida e consulta o feed em intervalo fixo. |
-| `UsgsFeedClient` | Baixa o feed pelo `httpx.AsyncClient` e entrega documentos de domínio. |
-| `UsgsParser` | Converte o GeoJSON do USGS em `Quake`. Função pura, sem rede e sem banco. |
-| `MongoQuakeRepository` | Upsert em lote, busca por raio e change stream de inserções. |
-| `MongoQuakeStatsRepository` | Agregações por dia, faixa e região, e o `explain()`. |
-| `MongoAlertRepository` | Grava e lista alertas. |
-| `QuakeIndexInitializer` | Cria os índices na partida, antes dos demais serviços. |
-| `AlertWatcher` | Escuta o change stream e repassa cada evento novo ao dispatcher. Reabre o stream se ele cair. |
-| `AlertDispatcher` | Filtra por idade, publica para os navegadores e aciona os notificadores acima do limite. |
-| `QuakeBroadcaster` | Publicador em memória, com um canal por navegador conectado. |
-| `AlertNotifier` | Contrato de notificação, com três implementações: gravar, registrar no log e webhook. |
-
-## MongoDB em detalhe
-
-### Modelo de documento
-
-Coleção `quakes`:
+Um documento da coleção `quakes`:
 
 ```json
 {
@@ -211,178 +155,72 @@ Coleção `quakes`:
 }
 ```
 
-O `_id` é o identificador do próprio USGS. Como o `_id` já é único, não há índice único extra, e o upsert pelo `_id` garante que a coleta não duplica eventos, mesmo se rodar duas vezes. As coordenadas seguem a ordem do GeoJSON: longitude primeiro, depois latitude.
+O `_id` é o identificador do USGS, o que impede duplicatas quando a coleta se repete. No GeoJSON a longitude vem antes da latitude.
 
-Coleção `alerts`:
+A coleção `alerts` guarda `quake_id`, `mag`, `place`, `quake_time` e `created_at`.
 
-```json
-{
-  "_id": { "$oid": "..." },
-  "quake_id": "us7000abcd",
-  "mag": 5.1,
-  "place": "45 km SE of Hitachi, Japan",
-  "quake_time": "2026-11-01T03:12:45Z",
-  "created_at": "2026-11-01T03:13:02Z"
-}
-```
+Recursos usados:
 
-### Índices
+| Recurso | Uso |
+|---|---|
+| Índice `2dsphere` | Busca por raio com `$nearSphere` e `$geoWithin` |
+| Índice TTL em `time` | Remoção dos eventos antigos e filtro por período |
+| `bulk_write` com upsert | Gravação da coleta e das correções do USGS |
+| Aggregation pipeline | Estatísticas por dia, magnitude e região |
+| Change stream | Aviso de eventos novos sem consultar o banco em intervalos |
+| `explain()` | Contagem de documentos examinados com e sem índice |
 
-| Coleção | Índice | Finalidade |
-|---|---|---|
-| `quakes` | `2dsphere` em `location` | Busca por raio com `$nearSphere` e `$geoWithin` |
-| `quakes` | Ascendente em `time` com TTL de 30 dias | O MongoDB apaga eventos antigos sozinho, e o índice também serve para filtrar por período |
+A região das estatísticas é o texto depois da última vírgula de `place`. Em `"45 km SE of Hitachi, Japan"`, a região é `Japan`.
 
-### Recursos do MongoDB usados
-
-| Recurso | Onde | O que resolve |
-|---|---|---|
-| Índice `2dsphere` | `MongoQuakeRepository.find_near` | Resolve "terremotos num raio de X km" no banco, já ordenado do mais perto para o mais longe |
-| Upsert em lote | `MongoQuakeRepository.upsert_many` | Coleta idempotente, que também aplica revisões de magnitude feitas pelo USGS |
-| Aggregation pipeline | `MongoQuakeStatsRepository` | Estatísticas calculadas no servidor, sem trazer os dados para a aplicação |
-| Change stream | `MongoQuakeRepository.watch_inserts` | Reage ao evento no instante em que ele entra, sem consultar o banco repetidamente |
-| Índice TTL | `QuakeIndexInitializer` | Retenção de dados sem tarefa de limpeza |
-| `explain()` | `MongoQuakeStatsRepository.explain_near` | Mostra quantos documentos o banco examinou com e sem índice |
-
-### Agregações
-
-Terremotos por dia, com contagem, média e maior magnitude:
-
-```json
-[
-  { "$match": { "mag": { "$ne": null }, "time": { "$gte": "<agora - N dias>" } } },
-  { "$group": {
-      "_id": { "$dateToString": { "format": "%Y-%m-%d", "date": "$time" } },
-      "total": { "$sum": 1 }, "avg": { "$avg": "$mag" }, "max": { "$max": "$mag" } } },
-  { "$sort": { "_id": 1 } }
-]
-```
-
-Faixas de magnitude com `$bucket`, em que eventos de qualquer valor fora das fronteiras caem em `outros`:
-
-```json
-{ "$bucket": {
-    "groupBy": "$mag",
-    "boundaries": [-10, 2, 4, 5, 6, 10],
-    "default": "other",
-    "output": { "total": { "$sum": 1 }, "max": { "$max": "$mag" } } } }
-```
-
-Ranking de regiões. O campo `Place` tem o formato `"45 km SE of Hitachi, Japan"`, então a região é o texto depois da última vírgula. Locais sem vírgula, como `"Mid-Atlantic Ridge"`, funcionam do mesmo jeito:
-
-```json
-[
-  { "$addFields": { "region": { "$trim": { "input":
-      { "$arrayElemAt": [ { "$split": ["$place", ","] }, -1 ] } } } } },
-  { "$group": { "_id": "$region", "total": { "$sum": 1 }, "max": { "$max": "$mag" } } },
-  { "$sort": { "total": -1 } },
-  { "$limit": 15 }
-]
-```
-
-### Change stream e replica set
-
-Change streams só funcionam com o MongoDB em modo replica set. O `docker-compose.yml` sobe o Mongo como replica set de um único nó e um healthcheck inicia o conjunto na primeira execução. Por isso a conexão usa `directConnection=true`. Um MongoDB comum, sem replica set, não serve para este projeto.
+No Docker, o MongoDB roda como replica set de um nó, iniciado pelo healthcheck do `docker-compose.yml`.
 
 ## API
 
-| Método e rota | Parâmetros | Descrição |
+| Rota | Parâmetros | Resposta |
 |---|---|---|
-| `GET /quakes/near` | `lat`, `lon` (obrigatórios), `km` (500), `days` (7), `minMag` | Terremotos no raio, do mais perto para o mais longe, com limite de 500 |
+| `GET /` | | Página do mapa |
+| `GET /quakes/near` | `lat`, `lon`, `km` (500), `days` (7), `minMag` | Até 500 terremotos, do mais próximo ao mais distante |
 | `GET /stats/per-day` | `days` (30) | Total, média e maior magnitude por dia |
-| `GET /stats/by-magnitude` | `days` (30) | Contagem por faixa de magnitude |
+| `GET /stats/by-magnitude` | `days` (30) | Total por faixa de magnitude |
 | `GET /stats/by-region` | `days` (30) | As 15 regiões com mais eventos |
-| `GET /stats/explain` | `lat`, `lon`, `km`, `semIndice` | Documentos examinados com e sem índice |
-| `GET /alerts` | | Os 20 alertas gravados mais recentes |
-| `GET /events/stream` | `minMag` (0) | Fluxo SSE de terremotos novos |
-| `GET /health` | | Confere a conexão com o MongoDB |
+| `GET /stats/explain` | `lat`, `lon`, `km`, `semIndice` | Plano e documentos examinados |
+| `GET /alerts` | | Os 20 alertas mais recentes |
+| `GET /events/stream` | `minMag` (0) | Eventos novos via Server-Sent Events |
+| `GET /health` | | Situação da conexão com o MongoDB |
 
-Limites aplicados: `lat` entre -90 e 90, `lon` entre -180 e 180, `km` entre 1 e 20000, `days` entre 1 e 30. Coordenadas inválidas devolvem `400`.
-
-### Exemplos
+`lat` vai de -90 a 90, `lon` de -180 a 180, `km` de 1 a 20000 e `days` de 1 a 30. Valores fora disso retornam `400`.
 
 ```bash
 curl "http://localhost:5000/quakes/near?lat=35.68&lon=139.69&km=500&days=7&minMag=3"
-```
-
-```json
-[
-  {
-    "id": "us7000abcd",
-    "mag": 5.1,
-    "place": "45 km SE of Hitachi, Japan",
-    "time": "2026-11-01T03:12:45Z",
-    "depthKm": 38.2,
-    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000abcd",
-    "lat": 36.3,
-    "lon": 140.9
-  }
-]
-```
-
-```bash
 curl "http://localhost:5000/stats/per-day?days=7"
-curl "http://localhost:5000/stats/by-magnitude"
-curl "http://localhost:5000/stats/by-region"
-```
-
-```bash
-curl "http://localhost:5000/stats/explain?lat=35.68&lon=139.69&km=500"
 curl "http://localhost:5000/stats/explain?lat=35.68&lon=139.69&km=500&semIndice=true"
-```
-
-```json
-{ "plan": "IXSCAN",  "returned": 23, "documentsExamined": 190,   "keysExamined": 213,   "totalDocuments": 10412 }
-{ "plan": "COLLSCAN", "returned": 23, "documentsExamined": 10412, "keysExamined": 0,     "totalDocuments": 10412 }
-```
-
-Os números acima são ilustrativos. O parâmetro `semIndice=true` força a leitura da coleção inteira com `hint({ $natural: 1 })`.
-
-Fluxo ao vivo, mostrando só eventos de magnitude 2,5 ou mais:
-
-```bash
 curl -N "http://localhost:5000/events/stream?minMag=2.5"
 ```
 
-## Front-end
+Exemplo de `explain` em uma base com cerca de 9.500 eventos:
 
-Uma única página em `static/index.html`, sem build e sem framework, com [Leaflet](https://leafletjs.com) e mapa do OpenStreetMap.
-
-- Painel esquerdo: região, raio, dias e magnitude mínima, os três números-resumo, a lista dos eventos mais fortes, as barras de terremotos por dia e os alertas.
-- Mapa: um círculo tracejado marca o raio da busca, e cada evento é um círculo cujo tamanho e cor dependem da magnitude.
-- Alerta ao vivo: o campo "Avisar a partir da magnitude" abre uma conexão `EventSource` com `/events/stream`. Quando chega um evento, a página mostra um aviso, adiciona o item à lista e atualiza o mapa. O navegador reconecta sozinho se a conexão cair.
-- Atualização automática a cada 60 segundos.
-- Tema claro e escuro conforme o sistema.
+| | Com índice | Sem índice |
+|---|---|---|
+| Plano | `IXSCAN` | `COLLSCAN` |
+| Eventos retornados | 25 | 25 |
+| Documentos examinados | 35 | 9491 |
 
 ## Limitações
 
-- O `QuakeBroadcaster` guarda as assinaturas em memória. Com várias instâncias da aplicação, cada uma só alcança os navegadores conectados nela. Para escalar, o publicador precisaria de um barramento compartilhado, como Redis.
-- Cada instância roda seu próprio coletor e seu próprio change stream. Com duas instâncias, o webhook seria disparado duas vezes.
+- As conexões dos navegadores ficam na memória, então o projeto foi feito para rodar em uma instância só. Com duas, cada alerta seria enviado em dobro.
 - A API não tem autenticação.
-- O feed do USGS é público e tem atraso de alguns minutos. Os dados servem para estudo, não para decisões de segurança.
-- A busca devolve no máximo 500 eventos.
+- O feed do USGS tem alguns minutos de atraso. Não use para decisões de segurança.
 
-## Solução de problemas
+## Problemas comuns
 
-**A busca por Recife volta vazia.** O Brasil tem pouca atividade sísmica, então raios pequenos em volta de Recife quase nunca têm eventos. A página avisa isso. Use Tóquio, Santiago, São Francisco ou Jacarta para ver o sistema funcionando.
+**A busca em Recife não retorna nada.** Há pouca atividade sísmica no Brasil. Teste com Tóquio, Santiago, São Francisco ou Jacarta.
 
-**O log mostra "Change stream interrompido".** O MongoDB não está em replica set. Use o `docker-compose.yml` do projeto e espere o contêiner `mongo` ficar `healthy`.
+**O log mostra "Change stream interrompido".** O MongoDB não está em replica set.
 
-**A aplicação não conecta ao MongoDB fora do Docker.** Confira se a conexão tem `directConnection=true` e se o contêiner está de pé com `docker compose ps`.
+**A aplicação não conecta fora do Docker.** Confira se a conexão tem `directConnection=true` e se o contêiner está ativo (`docker compose ps`).
 
-**O mapa abre vazio logo depois de subir.** A carga do histórico do último mês leva alguns segundos. Atualize a página em seguida.
-
-**O alerta ao vivo quase não dispara com a magnitude padrão.** Terremotos fortes são raros. Para testar, baixe o campo "Avisar a partir da magnitude" para 1 ou 2, e eventos pequenos, que são frequentes, aparecerão a cada minuto ou dois.
-
-## Ideias futuras
-
-- Notificador de e-mail ou Telegram, implementando `AlertNotifier`.
-- Alerta por região, e não só por magnitude, usando um polígono ou um raio guardado por usuário.
-- Publicador de eventos com Redis para rodar várias instâncias.
-- Mapa de calor com a densidade de terremotos.
-- Testes de integração com Testcontainers, usando um MongoDB real.
-- Coleção de séries temporais para o histórico de longo prazo, sem o TTL de 30 dias.
+**O alerta no navegador não aparece.** Terremotos fortes são raros. Para testar, reduza a magnitude do aviso para 1 ou 2.
 
 ## Licença
 
-MIT. Veja o arquivo [LICENSE](LICENSE).
+MIT. Veja [LICENSE](LICENSE).
